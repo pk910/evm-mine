@@ -48,11 +48,11 @@ kernels:
 
 ## kernels-docker: build the committed fatbins reproducibly inside the pinned CUDA container
 kernels-docker:
-	docker run --rm -v "$(CURDIR):/src" -w /src -u "$$(id -u):$$(id -g)" $(CUDA_IMAGE) make -C kernels/cuda
+	docker run --rm -v "$(CURDIR):/src" -w /src -u "$$(id -u):$$(id -g)" $(CUDA_IMAGE) make -B -C kernels/cuda
 
 ## kernels-check: rebuild the fatbins and verify they match the committed ones
 kernels-check:
-	$(MAKE) -C kernels/cuda check-reproducible
+	$(MAKE) -C kernels/cuda kernels-check
 
 ## clean: remove build output
 clean:

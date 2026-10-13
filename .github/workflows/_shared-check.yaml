@@ -51,10 +51,5 @@ jobs:
       run: |
         apt-get update && apt-get install -y --no-install-recommends make gzip git
         git config --global --add safe.directory "$GITHUB_WORKSPACE"
-        make kernels
-        git status --porcelain internal/device/cuda/fatbin/
-        if [ -n "$(git status --porcelain internal/device/cuda/fatbin/)" ]; then
-          echo "Committed fatbins differ from a fresh build. Run 'make kernels-docker' and commit the result."
-          git diff --stat internal/device/cuda/fatbin/
-          exit 1
-        fi
+        # rebuilds into a temp dir and byte-compares with the committed blobs
+        make kernels-check || { echo "Committed fatbins differ from a fresh build. Run 'make kernels-docker' and commit the result."; exit 1; }
