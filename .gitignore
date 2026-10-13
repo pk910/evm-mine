@@ -5,6 +5,7 @@
 /evm-mine
 /evm-mine.exe
 /dist/
+/bin/
 /build/
 *.o
 *.a

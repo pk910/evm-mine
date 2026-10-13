@@ -1,0 +1,127 @@
+
+name: Build main
+
+on:
+  push:
+    branches:
+      - 'main'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+
+  check_source:
+    name: "Run code checks"
+    uses: ./.github/workflows/_shared-check.yaml
+
+  build_binaries:
+    name: "Build evm-mine"
+    needs: [check_source]
+    uses: ./.github/workflows/_shared-build.yaml
+    with:
+      release: "snapshot"
+
+  create_snapshot_release:
+    name: Create snapshot release
+    needs: [build_binaries]
+    runs-on: ubuntu-latest
+    steps:
+    # download build artifacts
+    - name: "Download build artifacts"
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+
+    # (re)create snapshot binary release
+    - name: Update snapshot tag & remove previous snapshot release
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        github-token: ${{secrets.GITHUB_TOKEN}}
+        script: |
+          try {
+            var snapshotTag = "snapshot";
+            var snapshotRelease = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag: snapshotTag
+            });
+            if(snapshotRelease && snapshotRelease.data && snapshotRelease.data.tag_name == snapshotTag) {
+              console.log("delete previous snapshot release");
+              await github.rest.repos.deleteRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                release_id: snapshotRelease.data.id
+              });
+            }
+
+            var snapshotRef = await github.rest.git.getRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: "tags/" + snapshotTag
+            });
+            if(snapshotRef && snapshotRef.data && snapshotRef.data.ref) {
+              if(snapshotRef.data.object.sha !== context.sha) {
+                await github.rest.git.updateRef({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  ref: "tags/" + snapshotTag,
+                  sha: context.sha,
+                });
+              }
+            }
+            else {
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: "tags/" + snapshotTag,
+                sha: context.sha,
+              });
+            }
+          } catch (e) {
+            console.log(e)
+          }
+    # generate release artifacts
+    - name: "Generate release package: evm-mine_snapshot_windows_amd64.zip"
+      run: |
+        cd evm-mine_windows_amd64
+        zip -r -q ../evm-mine_snapshot_windows_amd64.zip .
+    - name: "Generate release package: evm-mine_snapshot_linux_amd64.tar.gz"
+      run: |
+        cd evm-mine_linux_amd64
+        tar -czf ../evm-mine_snapshot_linux_amd64.tar.gz .
+    - name: "Generate release package: evm-mine_snapshot_linux_arm64.tar.gz"
+      run: |
+        cd evm-mine_linux_arm64
+        tar -czf ../evm-mine_snapshot_linux_arm64.tar.gz .
+    - name: "Generate release package: evm-mine_snapshot_darwin_arm64.tar.gz"
+      run: |
+        cd evm-mine_darwin_arm64
+        tar -czf ../evm-mine_snapshot_darwin_arm64.tar.gz .
+
+    - name: Create snapshot release
+      uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+      with:
+        draft: false
+        prerelease: true
+        name: "Dev Snapshot"
+        tag_name: "snapshot"
+        body: |
+          ## Latest automatically built executables. (Unstable development snapshot)
+          Built from main branch (commit: ${{ github.sha }})
+
+          ### Release Artifacts
+          | Release File  | Description |
+          | ------------- | ------------- |
+          | [evm-mine_snapshot_windows_amd64.zip](https://github.com/pk910/evm-mine/releases/download/snapshot/evm-mine_snapshot_windows_amd64.zip) | evm-mine for windows/amd64 (CPU, CUDA, OpenCL) |
+          | [evm-mine_snapshot_linux_amd64.tar.gz](https://github.com/pk910/evm-mine/releases/download/snapshot/evm-mine_snapshot_linux_amd64.tar.gz) | evm-mine for linux/amd64 (CPU, CUDA, OpenCL) |
+          | [evm-mine_snapshot_linux_arm64.tar.gz](https://github.com/pk910/evm-mine/releases/download/snapshot/evm-mine_snapshot_linux_arm64.tar.gz) | evm-mine for linux/arm64 (CPU, CUDA, OpenCL) |
+          | [evm-mine_snapshot_darwin_arm64.tar.gz](https://github.com/pk910/evm-mine/releases/download/snapshot/evm-mine_snapshot_darwin_arm64.tar.gz) | evm-mine for macos/arm64 (CPU, Metal) |
+        files: |
+          evm-mine_snapshot_windows_amd64.zip
+          evm-mine_snapshot_linux_amd64.tar.gz
+          evm-mine_snapshot_linux_arm64.tar.gz
+          evm-mine_snapshot_darwin_arm64.tar.gz

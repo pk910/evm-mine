@@ -1,0 +1,54 @@
+
+name: Build DEV version
+
+on:
+  pull_request:
+    types: [synchronize, labeled]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prinfo:
+    name: "Get PR info"
+    runs-on: ubuntu-latest
+    outputs:
+      run_builds: ${{ steps.loadinfo.outputs.run_builds }}
+      commit_ref: ${{ steps.loadinfo.outputs.commit_ref }}
+    steps:
+    - name: "Load PR info"
+      id: loadinfo
+      env:
+        HAS_BUILD_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'build-binaries') }}
+        IS_DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        FALLBACK_SHA: ${{ github.sha }}
+      run: |
+        run_builds="false"
+        if [[ "$HAS_BUILD_LABEL" == "true" ]] || [[ "$IS_DISPATCH" == "true" ]]; then
+          run_builds="true"
+        fi
+
+        # Build the exact pushed commit, not the PR/main merge commit.
+        commit_ref="$HEAD_SHA"
+        if [[ -z "$commit_ref" ]]; then
+          commit_ref="$FALLBACK_SHA"
+        fi
+        echo "run builds: $run_builds"
+        echo "commit ref: $commit_ref"
+
+        echo "run_builds=$run_builds" >> $GITHUB_OUTPUT
+        echo "commit_ref=$commit_ref" >> $GITHUB_OUTPUT
+
+  build_binaries:
+    name: "Build evm-mine"
+    needs: [prinfo]
+    if: ${{ needs.prinfo.outputs.run_builds == 'true' }}
+    uses: ./.github/workflows/_shared-build.yaml
+    with:
+      ref: ${{ needs.prinfo.outputs.commit_ref }}
