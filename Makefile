@@ -14,7 +14,7 @@ else
 CGO_ENABLED ?= 0
 endif
 
-.PHONY: all build test lint check kernels clean help
+.PHONY: all build test lint check kernels kernels-docker kernels-check clean help
 
 all: build
 
@@ -37,9 +37,22 @@ check:
 	@if [ "$$(gofmt -s -l . | wc -l)" -gt 0 ]; then gofmt -s -l .; exit 1; fi
 	go test -race -vet=off ./...
 
-## kernels: build the CUDA fatbins (needs nvcc). CUDA_ARCHS overrides the target list.
+# The committed fatbins are built with this exact toolkit so they are
+# byte-for-byte reproducible (CUDA 12.8 is the last line that targets
+# sm_50..sm_120; CUDA 13 dropped everything below sm_75).
+CUDA_IMAGE ?= nvidia/cuda:12.8.1-devel-ubuntu22.04
+
+## kernels: build the CUDA fatbins with the local nvcc. CUDA_ARCHS overrides the target list.
 kernels:
 	$(MAKE) -C kernels/cuda
+
+## kernels-docker: build the committed fatbins reproducibly inside the pinned CUDA container
+kernels-docker:
+	docker run --rm -v "$(CURDIR):/src" -w /src -u "$$(id -u):$$(id -g)" $(CUDA_IMAGE) make -C kernels/cuda
+
+## kernels-check: rebuild the fatbins and verify they match the committed ones
+kernels-check:
+	$(MAKE) -C kernels/cuda check-reproducible
 
 ## clean: remove build output
 clean:

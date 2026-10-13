@@ -38,15 +38,23 @@ jobs:
       run: go test -race -vet=off ./...
 
   check_kernels:
-    name: Compile CUDA kernels
+    name: Verify committed CUDA kernels
     runs-on: ubuntu-latest
+    # The fatbins embedded in the binary are committed so `go install` works
+    # without the CUDA toolkit. They must be reproducible from the kernel
+    # sources with this exact toolkit image (see `make kernels-docker`).
     container: nvidia/cuda:12.8.1-devel-ubuntu22.04
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    # compiling for one architecture is enough to catch kernel source regressions
-    - name: Build kernels (sm_86)
+    - name: Rebuild kernels and compare with the committed fatbins
       run: |
-        apt-get update && apt-get install -y --no-install-recommends make gzip
-        make kernels CUDA_ARCHS=86
-        ls -la internal/device/cuda/fatbin/
+        apt-get update && apt-get install -y --no-install-recommends make gzip git
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        make kernels
+        git status --porcelain internal/device/cuda/fatbin/
+        if [ -n "$(git status --porcelain internal/device/cuda/fatbin/)" ]; then
+          echo "Committed fatbins differ from a fresh build. Run 'make kernels-docker' and commit the result."
+          git diff --stat internal/device/cuda/fatbin/
+          exit 1
+        fi

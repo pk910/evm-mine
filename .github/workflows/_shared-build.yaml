@@ -19,39 +19,12 @@ on:
 permissions:
   contents: read
 
-# shared build jobs
+# shared build jobs. The CUDA fatbins are committed under
+# internal/device/cuda/fatbin and embedded by go:embed, so no CUDA toolkit is
+# needed here (see _shared-check.yaml for the reproducibility check).
 jobs:
-  build_kernels:
-    name: Build CUDA kernels
-    runs-on: ubuntu-latest
-    # CUDA 12.8 still targets Maxwell..Blackwell (sm_50..sm_120); CUDA 13 dropped
-    # everything below sm_75. SASS built with 12.x loads on any R525+ driver and the
-    # embedded PTX covers future architectures. The fatbins are host-arch independent,
-    # so every platform build below embeds the same artifact.
-    container: nvidia/cuda:12.8.1-devel-ubuntu22.04
-    outputs:
-      artifact_id: ${{ steps.upload_kernels.outputs.artifact-id }}
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ inputs.ref }}
-
-    - name: Build fatbins for all supported architectures
-      run: |
-        apt-get update && apt-get install -y --no-install-recommends make gzip
-        make kernels
-        ls -la internal/device/cuda/fatbin/
-
-    - name: "Upload artifact: cuda-kernels"
-      id: upload_kernels
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      with:
-        path: ./internal/device/cuda/fatbin/*.fatbin.gz
-        name: cuda-kernels
-
   build_linux_amd64_binary:
     name: Build linux/amd64 binary
-    needs: [build_kernels]
     runs-on: ubuntu-latest
     outputs:
       artifact_id: ${{ steps.upload_binary.outputs.artifact-id }}
@@ -69,13 +42,6 @@ jobs:
       run: |
         go get -v -t -d ./...
 
-    - name: Download CUDA kernels
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-      with:
-        artifact-ids: ${{ needs.build_kernels.outputs.artifact_id }}
-        merge-multiple: true
-        path: ./internal/device/cuda/fatbin
-
     - name: Build linux amd64 binary
       run: |
         make build
@@ -91,7 +57,6 @@ jobs:
 
   build_linux_arm64_binary:
     name: Build linux/arm64 binary
-    needs: [build_kernels]
     runs-on: ubuntu-24.04-arm
     outputs:
       artifact_id: ${{ steps.upload_binary.outputs.artifact-id }}
@@ -109,13 +74,6 @@ jobs:
       run: |
         go get -v -t -d ./...
 
-    - name: Download CUDA kernels
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-      with:
-        artifact-ids: ${{ needs.build_kernels.outputs.artifact_id }}
-        merge-multiple: true
-        path: ./internal/device/cuda/fatbin
-
     - name: Build linux arm64 binary
       run: |
         make build
@@ -131,7 +89,6 @@ jobs:
 
   build_windows_binary:
     name: Build windows/amd64 binary
-    needs: [build_kernels]
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,13 +104,6 @@ jobs:
       run: |
         go get -v -t -d ./...
 
-    - name: Download CUDA kernels
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-      with:
-        artifact-ids: ${{ needs.build_kernels.outputs.artifact_id }}
-        merge-multiple: true
-        path: ./internal/device/cuda/fatbin
-
     - name: Build windows binary
       run: |
         make build
@@ -168,7 +118,6 @@ jobs:
 
   build_darwin_arm64_binary:
     name: Build macos/arm64 binary
-    needs: [build_kernels]
     runs-on: macos-26
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,13 +132,6 @@ jobs:
     - name: Get dependencies
       run: |
         go get -v -t -d ./...
-
-    - name: Download CUDA kernels
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-      with:
-        artifact-ids: ${{ needs.build_kernels.outputs.artifact_id }}
-        merge-multiple: true
-        path: ./internal/device/cuda/fatbin
 
     # cgo is required for the Metal backend
     - name: Build macos arm64 binary
