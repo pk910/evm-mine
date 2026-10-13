@@ -1,0 +1,22 @@
+# AI planning documents
+/ai_plans/
+
+# Binaries and build output
+/evm-mine
+/evm-mine.exe
+/dist/
+/build/
+*.o
+*.a
+*.cubin
+*.ptx
+
+# Pre-built GPU kernels (built in CI, see `make kernels`)
+/internal/device/cuda/fatbin/*.fatbin
+/internal/device/cuda/fatbin/*.fatbin.gz
+
+# Tooling
+/.idea/
+/.vscode/
+*.log
+/runs/
