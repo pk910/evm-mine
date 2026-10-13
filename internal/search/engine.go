@@ -143,6 +143,7 @@ type engine struct {
 	fullCount  int
 	stopping   bool
 	overflows  uint64
+	threshold  int
 	mismatches uint64
 	warnedOvf  bool
 	stats      map[string]*DeviceStat
@@ -183,17 +184,18 @@ func NewEngine(
 	threshold = min(max(threshold, 1), target.MaxScore())
 
 	e := &engine{
-		log:      log.WithField("package", "search"),
-		spec:     spec,
-		target:   target,
-		openers:  devices,
-		opts:     opts,
-		verifier: v,
-		results:  make(chan Result, resultsBuffer),
-		done:     make(chan struct{}),
-		next:     opts.Start,
-		report:   target.ReportPattern(threshold),
-		stats:    make(map[string]*DeviceStat, len(devices)),
+		log:       log.WithField("package", "search"),
+		spec:      spec,
+		target:    target,
+		openers:   devices,
+		opts:      opts,
+		verifier:  v,
+		results:   make(chan Result, resultsBuffer),
+		done:      make(chan struct{}),
+		next:      opts.Start,
+		threshold: threshold,
+		report:    target.ReportPattern(threshold),
+		stats:     make(map[string]*DeviceStat, len(devices)),
 	}
 
 	return e, nil
@@ -236,6 +238,8 @@ func (e *engine) Start(ctx context.Context) error {
 
 		return err
 	}
+
+	e.applyChunkFloor(workers)
 
 	for _, ow := range workers {
 		e.wg.Add(1)
@@ -506,15 +510,66 @@ func (e *engine) recordBatch(id string, count uint64, dur time.Duration) {
 	s.Rate = s.Rate*(1-alpha) + inst*alpha
 }
 
+// maxExpectedHits bounds the expected number of report-pattern matches per
+// Run so that the HitSlots device buffer practically never overflows (an
+// overflow could drop a full match on a GPU).
+const maxExpectedHits = 4
+
+// thresholdFloor returns the smallest nibble count n such that a chunk of
+// chunkSize candidates is expected to produce at most maxExpectedHits
+// matches of an n-nibble pattern (16^-n per candidate).
+func thresholdFloor(chunkSize uint64) int {
+	n := 0
+	for expected := float64(chunkSize); expected > maxExpectedHits; expected /= 16 {
+		n++
+	}
+
+	return n
+}
+
+// applyChunkFloor raises the report threshold to what the largest chunk size
+// can safely report through the device hit buffer.
+func (e *engine) applyChunkFloor(workers []openedWorker) {
+	var maxChunk uint64
+	for _, ow := range workers {
+		maxChunk = max(maxChunk, ow.w.ChunkSize())
+	}
+
+	floor := min(thresholdFloor(maxChunk), e.target.MaxScore())
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if floor <= e.threshold {
+		return
+	}
+
+	e.log.WithFields(logrus.Fields{
+		"threshold": floor,
+		"chunk":     maxChunk,
+	}).Info("raising near-miss report threshold to fit the device hit buffer")
+
+	e.setThresholdLocked(floor)
+}
+
+// setThresholdLocked updates the report pattern; e.mu must be held.
+func (e *engine) setThresholdLocked(threshold int) {
+	e.threshold = min(max(threshold, 1), e.target.MaxScore())
+	e.report = e.target.ReportPattern(e.threshold)
+}
+
 func (e *engine) recordOverflow(log logrus.FieldLogger) {
 	e.mu.Lock()
 	e.overflows++
 	warn := !e.warnedOvf
 	e.warnedOvf = true
+	e.setThresholdLocked(e.threshold + 1)
+	threshold := e.threshold
 	e.mu.Unlock()
 
 	if warn {
-		log.Warn("device hit buffer filled up; some near misses were dropped (raise --min-score to reduce reports)")
+		log.WithField("threshold", threshold).
+			Warn("device hit buffer filled up; some near misses were dropped, tightening the report threshold")
 	}
 }
 
@@ -559,7 +614,7 @@ func (e *engine) handleHit(ctx context.Context, log logrus.FieldLogger, id strin
 	if score > e.best {
 		e.best = score
 		e.bestAddr = addr
-		e.report = e.target.ReportPattern(e.best + 1)
+		e.setThresholdLocked(max(e.threshold, e.best+1))
 		emit = true
 	}
 	e.mu.Unlock()

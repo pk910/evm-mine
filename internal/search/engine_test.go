@@ -660,3 +660,26 @@ func TestStatsConcurrent(t *testing.T) {
 	cancel()
 	waitDone(t, e)
 }
+
+func TestThresholdFloor(t *testing.T) {
+	tests := []struct {
+		chunk uint64
+		want  int
+	}{
+		{1, 0},
+		{4, 0},
+		{5, 1},
+		{64, 1},
+		{65, 2},
+		{1 << 20, 5},
+		{16 << 20, 6},
+		{1 << 28, 7},
+		{1 << 32, 8},
+	}
+
+	for _, tc := range tests {
+		if got := thresholdFloor(tc.chunk); got != tc.want {
+			t.Errorf("thresholdFloor(%d) = %d, want %d", tc.chunk, got, tc.want)
+		}
+	}
+}
