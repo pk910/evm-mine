@@ -131,6 +131,19 @@ Blackwell (sm_120) plus PTX for future GPUs, in two nick variants (64 and 256
 candidates per thread). CI rebuilds them and fails if the committed blobs differ.
 OpenCL and Metal kernels are compiled from embedded source at run time.
 
+## Performance
+
+Measured on an RTX 3090 and a 32-thread desktop CPU (`evm-mine bench`):
+
+| Device | Nick (256 iters) | CREATE2 | CREATE2 + CreateX guard |
+|---|---|---|---|
+| RTX 3090, CUDA | 657 MH/s | 2.11 GH/s | ~1.0 GH/s |
+| RTX 3090, OpenCL | 553 MH/s | 2.07 GH/s | ~1.0 GH/s |
+| CPU, 32 threads | 18.5 MH/s | 53.6 MH/s | 26.6 MH/s |
+
+An 8-nibble Nick target (`0x0000…8282`) takes a few seconds on one such GPU;
+every additional nibble multiplies the expected time by 16.
+
 ## How the search works
 
 Both modes map a 64-bit counter to an address. For Nick's method the host

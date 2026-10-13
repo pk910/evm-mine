@@ -603,6 +603,14 @@ func (e *engine) handleHit(ctx context.Context, log logrus.FieldLogger, id strin
 	emit := false
 
 	if full {
+		// Without --continue exactly one full match is reported, even if the
+		// final batch contained several.
+		if e.stopping && !e.opts.Continue {
+			e.mu.Unlock()
+
+			return
+		}
+
 		e.fullCount++
 		emit = true
 

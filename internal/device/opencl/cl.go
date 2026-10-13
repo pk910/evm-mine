@@ -306,15 +306,6 @@ func (l *library) deviceUint64(dev uintptr, param uint32) uint64 {
 	return v
 }
 
-func (l *library) deviceSize(dev uintptr, param uint32) uintptr {
-	var v uintptr
-	if l.getDeviceInfo(dev, param, unsafe.Sizeof(v), unsafe.Pointer(&v), nil) != clSuccess {
-		return 0
-	}
-
-	return v
-}
-
 func (l *library) buildLog(prog, dev uintptr) string {
 	var size uintptr
 	if l.getProgramBuildInfo(prog, dev, clProgramBuildLog, 0, nil, &size) != clSuccess || size == 0 {
