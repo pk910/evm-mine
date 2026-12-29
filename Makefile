@@ -7,14 +7,17 @@ GOLDFLAGS += -X 'github.com/pk910/evm-mine/internal/cli.Buildtime=$(BUILDTIME)'
 GOLDFLAGS += -X 'github.com/pk910/evm-mine/internal/cli.BuildRelease=$(RELEASE)'
 
 # CUDA and OpenCL are loaded at run time via purego, so Linux/Windows builds
-# are pure Go. macOS needs cgo for the Metal backend.
-ifeq ($(shell go env GOOS),darwin)
+# work as pure Go. cgo is on where it adds something: macOS needs it for the
+# Metal backend, linux/amd64 links the vectorised CPU kernels with it
+# (internal/cpukernel; without cgo the CPU miner runs its scalar code).
+ifneq ($(filter $(shell go env GOOS)/$(shell go env GOARCH),linux/amd64 darwin/amd64 darwin/arm64),)
 CGO_ENABLED ?= 1
 else
 CGO_ENABLED ?= 0
 endif
 
-.PHONY: all build test lint check kernels kernels-docker kernels-check clean help
+.PHONY: all build test lint check kernels kernels-docker kernels-check \
+	kernels-cpu kernels-cpu-docker kernels-cpu-check clean help
 
 all: build
 
@@ -54,8 +57,27 @@ kernels-docker:
 kernels-check:
 	$(MAKE) -C kernels/cuda kernels-check
 
+# The committed CPU kernel library is built with this exact toolchain: the
+# assembler's encoding choices differ between binutils releases, so another
+# one gives a different (equally valid) library.
+CPU_KERNEL_IMAGE ?= gcc:14.2.0@sha256:b99b86a28812b1e6453a231a947dc43d76fe192788a12f344a9b568bf9f5d24c
+
+## kernels-cpu: build the CPU kernel library with the local toolchain (needs the keccaktree submodule)
+kernels-cpu:
+	$(MAKE) -C kernels/cpu
+
+## kernels-cpu-docker: build the committed CPU kernel library reproducibly inside the pinned gcc container
+kernels-cpu-docker:
+	docker run --rm -v "$(CURDIR):/src" -w /src -u "$$(id -u):$$(id -g)" -e HOME=/tmp $(CPU_KERNEL_IMAGE) \
+		sh -c 'git config --global --add safe.directory "*" && make -B -C kernels/cpu'
+
+## kernels-cpu-check: rebuild the CPU kernel library and verify it matches the committed one
+kernels-cpu-check:
+	$(MAKE) -C kernels/cpu kernels-check
+
 ## clean: remove build output
 clean:
+	$(MAKE) -C kernels/cpu clean
 	rm -rf bin
 	$(MAKE) -C kernels/cuda clean
 

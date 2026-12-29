@@ -3,6 +3,7 @@ package cpu
 import (
 	"math/bits"
 
+	"github.com/pk910/evm-mine/internal/cpukernel"
 	"github.com/pk910/evm-mine/internal/keccak"
 	"github.com/pk910/evm-mine/internal/search"
 )
@@ -39,6 +40,11 @@ type create2State struct {
 	guard      bool
 	guardLanes [25]uint64
 	guardCtr   lanePatch
+
+	// kernel is set when the vectorised kernel (internal/cpukernel) mines
+	// this job: it hashes one block per candidate, so guarded salts, which
+	// take two dependent hashes, stay on the scalar code.
+	kernel bool
 }
 
 func newCreate2State(c *search.Create2Constants) *create2State {
@@ -51,7 +57,22 @@ func newCreate2State(c *search.Create2Constants) *create2State {
 		st.guardCtr = newLanePatch(c.Guard.CounterOffset)
 	}
 
+	st.kernel = !st.guard && cpukernel.Available()
+
 	return st
+}
+
+// newKernelParams returns the kernel argument block of a job; the mask is
+// filled in per run.
+func newKernelParams(c *create2State) (*cpukernel.Params, error) {
+	p := &cpukernel.Params{}
+	copy(p.Lanes[:cpukernel.BlockLanes], c.lanes[:])
+
+	if err := p.SetCounterOffset(search.Create2CounterOffset); err != nil {
+		return nil, err
+	}
+
+	return p, nil
 }
 
 // digestShift is the bit position of the salt slot (byte 21) inside lane 2.
@@ -71,6 +92,38 @@ func orDigest(st *[25]uint64, d0, d1, d2, d3 uint64) {
 
 // mineCreate2 processes counters [base, base+n).
 func mineCreate2(c *create2State, ts *threadScratch, base, n uint64, lm *search.LaneMask) {
+	if c.kernel {
+		done := mineCreate2Kernel(c, ts, base, n, lm)
+		base += done
+		n -= done
+	}
+
+	mineCreate2Scalar(c, ts, base, n, lm)
+}
+
+// mineCreate2Kernel runs the whole batches of [base, base+n) through the
+// vectorised kernel and returns how many counters that covered. The kernel
+// only tells which batches hold a candidate that passes the mask; those few
+// are hashed again by the scalar code, which records the hits.
+func mineCreate2Kernel(c *create2State, ts *threadScratch, base, n uint64, lm *search.LaneMask) uint64 {
+	nbatch := min(n/cpukernel.BatchSize, uint64(len(ts.kernelBatches)))
+	if nbatch == 0 {
+		return 0
+	}
+
+	ts.kernelParams.Mask = lm.Mask
+	ts.kernelParams.Value = lm.Value
+
+	found := cpukernel.Mine(ts.kernelParams, ts.kernelScratch, base, ts.kernelBatches[:nbatch])
+	for _, first := range ts.kernelBatches[:found] {
+		mineCreate2Scalar(c, ts, first, cpukernel.BatchSize, lm)
+	}
+
+	return nbatch * cpukernel.BatchSize
+}
+
+// mineCreate2Scalar processes counters [base, base+n) one at a time.
+func mineCreate2Scalar(c *create2State, ts *threadScratch, base, n uint64, lm *search.LaneMask) {
 	for i := uint64(0); i < n; i++ {
 		counter := base + i
 

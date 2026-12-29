@@ -13,6 +13,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"github.com/pk910/evm-mine/internal/cpukernel"
 	"github.com/pk910/evm-mine/internal/device"
 	"github.com/pk910/evm-mine/internal/pattern"
 	"github.com/pk910/evm-mine/internal/search"
@@ -60,11 +61,16 @@ type cpuDevice struct {
 
 func (d *cpuDevice) Info() device.Info {
 	n := runtime.NumCPU()
+	name := fmt.Sprintf("CPU (%d threads)", n)
+
+	if k := cpukernel.Name(); k != "" {
+		name = fmt.Sprintf("CPU (%d threads, %s)", n, k)
+	}
 
 	return device.Info{
 		Backend:      device.BackendCPU,
 		Index:        0,
-		Name:         fmt.Sprintf("CPU (%d threads)", n),
+		Name:         name,
 		Vendor:       runtime.GOARCH,
 		ComputeUnits: n,
 	}
@@ -105,6 +111,16 @@ func (d *cpuDevice) Open(_ context.Context, log logrus.FieldLogger, spec *search
 	w.scratch = make([]*threadScratch, threads)
 	for i := range w.scratch {
 		w.scratch[i] = newThreadScratch()
+
+		if w.create2 != nil && w.create2.kernel {
+			if err := w.scratch[i].enableKernel(w.create2, workUnit); err != nil {
+				return nil, fmt.Errorf("cpu kernel: %w", err)
+			}
+		}
+	}
+
+	if w.create2 != nil && w.create2.kernel {
+		w.log.WithField("kernel", cpukernel.Name()).Debug("create2 runs on the vectorised cpu kernel")
 	}
 
 	return w, nil

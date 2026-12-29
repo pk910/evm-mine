@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pk910/evm-mine/internal/cpukernel"
 	"github.com/pk910/evm-mine/internal/create2"
 	"github.com/pk910/evm-mine/internal/device"
 	"github.com/pk910/evm-mine/internal/device/devicetest"
@@ -184,6 +185,62 @@ func TestCreate2MatchesReference(t *testing.T) {
 				require.Equal(t, c.Reference(h.Counter), h.Address, "counter %d", h.Counter)
 			}
 		})
+	}
+}
+
+// TestCreate2KernelMatchesScalar runs the same counters through the
+// vectorised kernel and the scalar code with a pattern that passes about one
+// candidate in 16, so batches with none, one and several hits all occur.
+func TestCreate2KernelMatchesScalar(t *testing.T) {
+	if !cpukernel.Available() {
+		t.Skip("no cpu kernel in this build or on this CPU")
+	}
+
+	p, err := create2.NewParams("canonical", "0x60425000", "", "", "", false, nil)
+	require.NoError(t, err)
+
+	spec, err := p.Spec(allTarget(t))
+	require.NoError(t, err)
+
+	target, err := pattern.Parse("0xa", "", "")
+	require.NoError(t, err)
+
+	report := target.Compile()
+
+	// not a whole number of work units or batches, so the scalar tail runs
+	const chunk = 3*workUnit + 13
+
+	start := uint64(1<<50) + 7
+
+	run := func(kernel string) map[uint64][20]byte {
+		require.NoError(t, cpukernel.Use(kernel))
+
+		w := openCPU(t, spec, 3)
+		cw := w.(*worker)
+		cw.chunk = chunk
+		require.Equal(t, kernel != "none", cw.create2.kernel)
+
+		hits, err := w.Run(context.Background(), start, report)
+		require.NoError(t, err)
+
+		got := make(map[uint64][20]byte, len(hits))
+		for _, h := range hits {
+			_, dup := got[h.Counter]
+			require.False(t, dup, "counter %d reported twice", h.Counter)
+
+			got[h.Counter] = h.Address
+		}
+
+		return got
+	}
+
+	t.Cleanup(func() { require.NoError(t, cpukernel.Use("")) })
+
+	want := run("none")
+	require.NotEmpty(t, want)
+
+	for _, name := range cpukernel.Kernels() {
+		require.Equal(t, want, run(name), name)
 	}
 }
 

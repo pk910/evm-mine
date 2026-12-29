@@ -1,0 +1,3 @@
+[submodule "third_party/keccaktree"]
+	path = third_party/keccaktree
+	url = https://github.com/pk910/keccaktree
