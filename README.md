@@ -27,7 +27,9 @@ go install github.com/pk910/evm-mine/cmd/evm-mine@latest
 
 The CUDA fatbins are committed to the repository, so `go install` produces a
 binary with CUDA support without a CUDA toolkit. On macOS build with
-`CGO_ENABLED=1` (the default) to get the Metal backend.
+`CGO_ENABLED=1` (the default) to get the Metal backend. On linux/amd64 a cgo
+build (the default when a C compiler is installed) links the vectorised CPU
+kernels; without cgo the CPU miner falls back to its scalar code.
 
 ## Quick start
 
@@ -80,6 +82,14 @@ evm-mine selftest --gpu all --cpu     # device results vs the Go reference
 Tuning: `--batch` (GPU threads per launch), `--kernel-iters 64|256` (nick run
 length per GPU thread; `bench` measures both), `--threads` (CPU).
 
+CREATE2 on the CPU runs on a vectorised kernel where one is available
+(linux/amd64 cgo builds: `avx512_x8` with AVX-512F and BW, else `avx2_x8`
+with AVX2; `evm-mine devices` shows which). `EVM_MINE_CPU_KERNEL` overrides
+the choice with a kernel name, or `none` for the scalar code. Salts guarded
+for CreateX take two dependent hashes and always use the scalar code. When
+mining with `--cpu` next to CUDA devices, leave a core per GPU free with
+`--threads`: the threads that feed the GPUs wait in a spin loop.
+
 ## Nick's method details
 
 | Flag | Default | Meaning |
@@ -124,12 +134,22 @@ make build            # bin/evm-mine
 make test             # go test -race ./...
 make kernels-docker   # rebuild the committed CUDA fatbins reproducibly (CUDA 12.8.1 container)
 make kernels          # same with the local nvcc (CUDA 13 cannot target sm_50..sm_70)
+make kernels-cpu-docker   # rebuild the committed CPU kernel library reproducibly (gcc 14.2.0 container)
+make kernels-cpu          # same with the local toolchain
 ```
 
 The CUDA kernels are compiled for every architecture from Maxwell (sm_50) to
 Blackwell (sm_120) plus PTX for future GPUs, in two nick variants (64 and 256
 candidates per thread). CI rebuilds them and fails if the committed blobs differ.
 OpenCL and Metal kernels are compiled from embedded source at run time.
+
+The CPU kernels (`kernels/cpu`) are assembly: our own entry points around the
+Keccak-f[1600] round macros of [keccaktree](https://github.com/pk910/keccaktree),
+which is a git submodule in `third_party/keccaktree` (`git submodule update
+--init`; only needed to rebuild the kernels). They are built into a static
+library, `internal/cpukernel/lib/linux_amd64/libevmmine_cpu.a`, that is
+committed and linked through cgo, so `go install` needs neither the
+submodule nor an assembler run. CI rebuilds it and fails if it differs.
 
 ## Performance
 
@@ -140,7 +160,8 @@ Sustained rates on an RTX 3090 (warm, ~1.9 GHz) and a 32-thread desktop CPU
 |---|---|---|---|
 | RTX 3090, CUDA | ~585 MH/s | ~2.0 GH/s | ~1.0 GH/s |
 | RTX 3090, OpenCL | ~500 MH/s | ~2.0 GH/s | ~1.0 GH/s |
-| CPU, 32 threads | 18.5 MH/s | 53.6 MH/s | 26.6 MH/s |
+| CPU, 32 threads, `avx2_x8` | 18.5 MH/s | ~160 MH/s | 26.6 MH/s |
+| CPU, 32 threads, scalar | 18.5 MH/s | 53.6 MH/s | 26.6 MH/s |
 
 An 8-nibble Nick target (`0x0000…8282`) takes a few seconds on one such GPU;
 every additional nibble multiplies the expected time by 16.

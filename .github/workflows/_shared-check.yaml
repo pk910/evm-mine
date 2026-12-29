@@ -53,3 +53,21 @@ jobs:
         git config --global --add safe.directory "$GITHUB_WORKSPACE"
         # rebuilds into a temp dir and byte-compares with the committed blobs
         make kernels-check || { echo "Committed fatbins differ from a fresh build. Run 'make kernels-docker' and commit the result."; exit 1; }
+
+  check_cpu_kernels:
+    name: Verify committed CPU kernel library
+    runs-on: ubuntu-latest
+    # The static library that cgo links (internal/cpukernel/lib) is committed
+    # so `go install` works without the keccaktree submodule. It must be
+    # reproducible from kernels/cpu with this exact toolchain image (see
+    # `make kernels-cpu-docker`).
+    container: gcc:14.2.0@sha256:b99b86a28812b1e6453a231a947dc43d76fe192788a12f344a9b568bf9f5d24c
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: true
+
+    - name: Rebuild the library and compare with the committed one
+      run: |
+        git config --global --add safe.directory '*'
+        make kernels-cpu-check || { echo "Committed CPU kernel library differs from a fresh build. Run 'make kernels-cpu-docker' and commit the result."; exit 1; }

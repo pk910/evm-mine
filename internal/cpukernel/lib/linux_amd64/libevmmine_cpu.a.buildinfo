@@ -1,0 +1,4 @@
+cc (GCC) 14.2.0
+GNU ar (GNU Binutils for Debian) 2.40
+ASFLAGS: -c -g0 -Wall -Werror -march=x86-64 -I../../third_party/keccaktree/src
+keccaktree: 072a0cf88fb5f17565f69438c8ad1fd6e7b2fb6a

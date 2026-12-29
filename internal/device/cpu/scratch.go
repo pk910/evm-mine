@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"github.com/pk910/evm-mine/internal/cpukernel"
 	"github.com/pk910/evm-mine/internal/search"
 	"github.com/pk910/evm-mine/internal/secp"
 )
@@ -15,8 +16,29 @@ type threadScratch struct {
 	deltas  [runLen]secp.FE
 	scratch [runLen]secp.FE
 	hits    []search.Hit
+
+	// working memory of the vectorised CREATE2 kernel; nil when the job
+	// does not use it
+	kernelParams  *cpukernel.Params
+	kernelScratch *cpukernel.Scratch
+	kernelBatches []uint64
 }
 
 func newThreadScratch() *threadScratch {
 	return &threadScratch{hits: make([]search.Hit, 0, 64)}
+}
+
+// enableKernel gives the thread what it needs to run the vectorised kernel
+// on work units of at most unit counters.
+func (ts *threadScratch) enableKernel(c *create2State, unit uint64) error {
+	p, err := newKernelParams(c)
+	if err != nil {
+		return err
+	}
+
+	ts.kernelParams = p
+	ts.kernelScratch = cpukernel.NewScratch()
+	ts.kernelBatches = make([]uint64, unit/cpukernel.BatchSize)
+
+	return nil
 }

@@ -12,6 +12,10 @@
 *.cubin
 *.ptx
 
+# The CPU kernel library that cgo links is committed (make kernels-cpu-docker)
+!/internal/cpukernel/lib/*/*.a
+/kernels/cpu/build/
+
 # Uncompressed kernel build intermediates (the committed *.fatbin.gz are kept)
 /internal/device/cuda/fatbin/*.fatbin
 
